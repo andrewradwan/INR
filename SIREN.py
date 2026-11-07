@@ -34,7 +34,10 @@ class SineActivationMLP(nn.Module):
 # Model setup
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Running on: ", device)
-model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3).to(device)
+print("Torch version: ", torch.__version__)
+print("Torch CUDA version: ", torch.version.cuda)
+print("CUDA available?: ", torch.cuda.is_available())
+model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3)
 total_params = sum(p.numel() for p in model.parameters())
 print(model)
 model.to(device)
@@ -60,13 +63,14 @@ coords_flattened = coords_tensor.reshape(-1, coords_tensor.shape[-1])
 
 # Data loader
 dataset = TensorDataset(coords_flattened, gt_flattened)
-loader = DataLoader(dataset, batch_size=3*w*h, shuffle=True)
+loader = DataLoader(dataset, batch_size=3*w*h, shuffle=True, pin_memory=True)
 
 # Output directory creation
+parent_str = "./outputs"
+parent_dir = Path(parent_str)
+parent_dir.mkdir(parents=True, exist_ok=True)
 i = 0
 while(True):
-    parent_str = "./outputs"
-    parent_dir = Path(parent_str)
     string = "test" + str(i)
 
     matching_dirs = [
@@ -81,7 +85,9 @@ while(True):
         dir_str = parent_str + "/" + string + "__" + input_file
         Path(dir_str).mkdir(parents=True, exist_ok=True)
         break
-
+if(torch.cuda.is_available()):
+    constant_pixel_in = coords_flattened.to(device)
+    constant_gt_pixel = gt_flattened.to(device)
 
 # Training loop
 max_epochs = 10000
@@ -89,18 +95,27 @@ loss_array = []
 for epoch in range(1, max_epochs+1):
     model.train()
 
-    # Batch train
-    for idx, (pixel_in, gt_pixel) in enumerate(loader):
-        # Load data
-        pixel_in = pixel_in.to(device)
-        gt_pixel = gt_pixel.to(device)
+    if(not torch.cuda.is_available()):
+        # Batch train
+        for idx, (pixel_in, gt_pixel) in enumerate(loader):
+            # Load data
+            pixel_in = pixel_in.to(device)
+            gt_pixel = gt_pixel.to(device)
 
-        # Run model
+            # Run model
+            optimizer.zero_grad(set_to_none=True)
+            print("model on ",next(model.parameters()).device, " inputs on ", pixel_in.device)
+            outputs = model(pixel_in)
+
+            # Loss and update
+            loss = lossfn(outputs, gt_pixel)
+            loss.backward()
+            optimizer.step()
+
+    if(torch.cuda.is_available()):
         optimizer.zero_grad(set_to_none=True)
-        outputs = model(pixel_in)
-
-        # Loss and update
-        loss = lossfn(outputs, gt_pixel)
+        outputs = model(constant_pixel_in)
+        loss = lossfn(outputs, constant_gt_pixel)
         loss.backward()
         optimizer.step()
 
@@ -108,10 +123,11 @@ for epoch in range(1, max_epochs+1):
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 1) == 0):
+    if(np.mod(epoch, 100) == 0):
         # generate image from model
-        im = model(coords_flattened)
-        imnp = im.detach().numpy().astype(int)
+        coords_flattened_d = coords_flattened.to(device)
+        im = model(coords_flattened_d)
+        imnp = im.detach().cpu().numpy().astype(int)
         imnp = np.reshape(imnp, (h, w, 3))
 
         # fig1 image comparison
