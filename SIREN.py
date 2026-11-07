@@ -1,0 +1,136 @@
+import torch
+from torch import nn
+import torch.optim as optim
+from torch.utils.data import DataLoader, TensorDataset
+
+import numpy as np
+from PIL import Image
+import matplotlib.pyplot as plt
+from pathlib import Path
+
+class SineActivationMLP(nn.Module):
+    def __init__(self, input_dim, hidden_dim, output_dim):
+        super().__init__()
+        self.fc1 = nn.Linear(input_dim, hidden_dim)
+        self.fc2 = nn.Linear(hidden_dim, hidden_dim)
+        self.fc3 = nn.Linear(hidden_dim, hidden_dim)
+        self.fc4 = nn.Linear(hidden_dim, hidden_dim)
+        self.fc5 = nn.Linear(hidden_dim, hidden_dim)
+        self.fc6 = nn.Linear(hidden_dim, output_dim)
+        for layer in [self.fc1, self.fc2, self.fc3, self.fc4, self.fc5]:
+            num_input = layer.weight.size(1)
+            nn.init.uniform_(layer.weight, -np.sqrt(6 / num_input), np.sqrt(6 / num_input))
+        
+    def forward(self, x):
+        # Apply sine mathematically to the layer outputs
+        x = torch.sin(self.fc1(x))
+        x = torch.sin(self.fc2(x))
+        x = torch.sin(self.fc3(x))
+        x = torch.sin(self.fc4(x))
+        x = torch.sin(self.fc5(x))
+        x = self.fc6(x)
+        return x
+
+# Model setup
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Running on: ", device)
+model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3).to(device)
+total_params = sum(p.numel() for p in model.parameters())
+print(model)
+model.to(device)
+
+# Loss fn and optimizer
+lossfn = nn.MSELoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# Ground truth tensor setup
+#img = Image.open('dog10.png')
+input_file = "kodim06.png"
+img = Image.open(input_file)
+gt = np.asarray(img)
+gt_tensor = torch.from_numpy(gt).float()
+gt_flattened = gt_tensor.reshape(-1, gt_tensor.shape[-1])
+
+# Coordinate tensor setup
+h, w = gt_tensor.shape[0], gt_tensor.shape[1]
+x, y = np.meshgrid(np.arange(h), np.arange(w), indexing='ij')
+coords = np.dstack((x, y))
+coords_tensor = torch.from_numpy(coords).float()
+coords_flattened = coords_tensor.reshape(-1, coords_tensor.shape[-1])
+
+# Data loader
+dataset = TensorDataset(coords_flattened, gt_flattened)
+loader = DataLoader(dataset, batch_size=3*w*h, shuffle=True)
+
+# Output directory creation
+i = 0
+while(True):
+    parent_str = "./outputs"
+    parent_dir = Path(parent_str)
+    string = "test" + str(i)
+
+    matching_dirs = [
+    d for d in parent_dir.iterdir() 
+    if d.is_dir() and string in d.name
+    ]
+
+    if matching_dirs != []:
+        i = i + 1
+        continue
+    else:
+        dir_str = parent_str + "/" + string + "__" + input_file
+        Path(dir_str).mkdir(parents=True, exist_ok=True)
+        break
+
+
+# Training loop
+max_epochs = 10000
+loss_array = []
+for epoch in range(1, max_epochs+1):
+    model.train()
+
+    # Batch train
+    for idx, (pixel_in, gt_pixel) in enumerate(loader):
+        # Load data
+        pixel_in = pixel_in.to(device)
+        gt_pixel = gt_pixel.to(device)
+
+        # Run model
+        optimizer.zero_grad(set_to_none=True)
+        outputs = model(pixel_in)
+
+        # Loss and update
+        loss = lossfn(outputs, gt_pixel)
+        loss.backward()
+        optimizer.step()
+
+    loss_array.append(loss.item())
+    print("Epoch: ", epoch, " Loss: ", loss_array[-1])
+
+    # Output
+    if(np.mod(epoch, 1) == 0):
+        # generate image from model
+        im = model(coords_flattened)
+        imnp = im.detach().numpy().astype(int)
+        imnp = np.reshape(imnp, (h, w, 3))
+
+        # fig1 image comparison
+        fig1, ax1 = plt.subplots(nrows=1, ncols=2, figsize=(10, 4))
+        ax1[0].imshow(gt.astype(int))
+        ax1[1].imshow(imnp)
+        fig1.suptitle(input_file + " Ground Truth vs Epoch " + str(epoch) + " Loss: " + str(loss_array[-1]) + " Params: " + str(total_params))
+        filename = dir_str + "/" + input_file + "Epoch" + str(epoch) + ".png"
+        plt.savefig(filename)
+        plt.close(fig1)  
+
+        # fig2 loss graph
+        fig2, ax2 = plt.subplots()
+        ax2.plot(loss_array)
+        ax2.set_title("Loss of " + input_file)
+        ax2.set_xlabel("Epochs")
+        ax2.set_ylabel("Loss")
+        ax2.grid(True)
+        ax2.set_xlim([0, epoch])
+        ax2.set_ylim([0, loss_array[0]])
+        fig2.savefig(dir_str + "/Loss.png")
+        plt.close(fig2)
