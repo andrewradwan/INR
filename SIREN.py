@@ -124,6 +124,11 @@ for epoch in range(1, max_epochs+1):
 
     # Output
     if(np.mod(epoch, 100) == 0):
+        model.eval()
+
+        # save model
+        torch.save(model.state_dict(), dir_str + "/" + input_file + " weights.pth")
+
         # generate image from model
         coords_flattened_d = coords_flattened.to(device)
         im = model(coords_flattened_d)
