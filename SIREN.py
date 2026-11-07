@@ -37,7 +37,7 @@ print("Running on: ", device)
 print("Torch version: ", torch.__version__)
 print("Torch CUDA version: ", torch.version.cuda)
 print("CUDA available?: ", torch.cuda.is_available())
-model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3)
+model = SineActivationMLP(input_dim=2, hidden_dim=256, output_dim=3)
 total_params = sum(p.numel() for p in model.parameters())
 print(model)
 model.to(device)
@@ -130,10 +130,17 @@ for epoch in range(1, max_epochs+1):
         torch.save(model.state_dict(), dir_str + "/" + input_file + " weights.pth")
 
         # generate image from model
-        coords_flattened_d = coords_flattened.to(device)
-        im = model(coords_flattened_d)
-        imnp = im.detach().cpu().numpy().astype(int)
+        with torch.no_grad():
+            if(not torch.cuda.is_available()):
+                im = model(coords_flattened)
+            if(torch.cuda.is_available()):
+                im = model(constant_pixel_in)
+            imnp = im.detach().cpu().numpy().astype(int)
         imnp = np.reshape(imnp, (h, w, 3))
+
+        if torch.cuda.is_available():
+            del im
+            torch.cuda.empty_cache()
 
         # fig1 image comparison
         fig1, ax1 = plt.subplots(nrows=1, ncols=2, figsize=(10, 4))
