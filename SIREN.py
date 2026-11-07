@@ -134,7 +134,7 @@ for epoch in range(1, max_epochs+1):
         fig1, ax1 = plt.subplots(nrows=1, ncols=2, figsize=(10, 4))
         ax1[0].imshow(gt.astype(int))
         ax1[1].imshow(imnp)
-        fig1.suptitle(input_file + " Ground Truth vs Epoch " + str(epoch) + " Loss: " + str(loss_array[-1]) + " Params: " + str(total_params))
+        fig1.suptitle(input_file + " Ground Truth vs Epoch " + format(epoch, ",") + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ","))
         filename = dir_str + "/" + input_file + "Epoch" + str(epoch) + ".png"
         plt.savefig(filename)
         plt.close(fig1)  
@@ -142,7 +142,7 @@ for epoch in range(1, max_epochs+1):
         # fig2 loss graph
         fig2, ax2 = plt.subplots()
         ax2.plot(loss_array)
-        ax2.set_title("Loss of " + input_file)
+        ax2.set_title("Loss of " + input_file  + "\n Params: " + format(total_params, ","))
         ax2.set_xlabel("Epochs")
         ax2.set_ylabel("Loss")
         ax2.grid(True)
