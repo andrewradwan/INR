@@ -17,10 +17,11 @@ class SineActivationMLP(nn.Module):
         self.fc4 = nn.Linear(hidden_dim, hidden_dim)
         self.fc5 = nn.Linear(hidden_dim, hidden_dim)
         self.fc6 = nn.Linear(hidden_dim, output_dim)
-        for layer in [self.fc1, self.fc2, self.fc3, self.fc4, self.fc5]:
+        nn.init.uniform_(self.fc1.weight, a=-30, b=30)
+        for layer in [self.fc2, self.fc3, self.fc4, self.fc5]:
             num_input = layer.weight.size(1)
-            nn.init.uniform_(layer.weight, -np.sqrt(6 / num_input), np.sqrt(6 / num_input))
-        
+            nn.init.uniform_(layer.weight, a=-np.sqrt(6 / num_input), b=np.sqrt(6 / num_input))
+
     def forward(self, x):
         # Apply sine mathematically to the layer outputs
         x = torch.sin(self.fc1(x))
@@ -47,8 +48,9 @@ lossfn = nn.MSELoss()
 optimizer = optim.Adam(model.parameters(), lr=0.001)
 
 # Ground truth tensor setup
-#img = Image.open('dog10.png')
-input_file = "kodim06.png"
+#input_file = "dog10.png"
+#input_file = "kodim06.png"
+input_file = "rgb.jpg"
 img = Image.open(input_file)
 gt = np.asarray(img)
 gt_tensor = torch.from_numpy(gt).float()
@@ -63,7 +65,7 @@ coords_flattened = coords_tensor.reshape(-1, coords_tensor.shape[-1])
 
 # Data loader
 dataset = TensorDataset(coords_flattened, gt_flattened)
-loader = DataLoader(dataset, batch_size=3*w*h, shuffle=True, pin_memory=True)
+loader = DataLoader(dataset, batch_size=w*h, shuffle=True, pin_memory=True)
 
 # Output directory creation
 parent_str = "./outputs"
