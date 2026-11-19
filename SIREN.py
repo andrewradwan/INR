@@ -106,7 +106,6 @@ for epoch in range(1, max_epochs+1):
 
             # Run model
             optimizer.zero_grad(set_to_none=True)
-            print("model on ",next(model.parameters()).device, " inputs on ", pixel_in.device)
             outputs = model(pixel_in)
 
             # Loss and update
