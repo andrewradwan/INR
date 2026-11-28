@@ -32,25 +32,10 @@ class SineActivationMLP(nn.Module):
         x = self.fc6(x)
         return x
 
-# Model setup
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print("Running on: ", device)
-print("Torch version: ", torch.__version__)
-print("Torch CUDA version: ", torch.version.cuda)
-print("CUDA available?: ", torch.cuda.is_available())
-model = SineActivationMLP(input_dim=2, hidden_dim=256, output_dim=3)
-total_params = sum(p.numel() for p in model.parameters())
-print(model)
-model.to(device)
-
-# Loss fn and optimizer
-lossfn = nn.MSELoss()
-optimizer = optim.Adam(model.parameters(), lr=0.001)
-
 # Ground truth tensor setup
 #input_file = "dog10.png"
-#input_file = "kodim06.png"
-input_file = "rgb.jpg"
+input_file = "kodim06.png"
+#input_file = "rgb.jpg"
 img = Image.open(input_file)
 gt = np.asarray(img)
 gt_tensor = torch.from_numpy(gt).float()
@@ -66,6 +51,23 @@ coords_flattened = coords_tensor.reshape(-1, coords_tensor.shape[-1])
 # Data loader
 dataset = TensorDataset(coords_flattened, gt_flattened)
 loader = DataLoader(dataset, batch_size=w*h, shuffle=True, pin_memory=True)
+
+# Model setup
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+print("Running on: ", device)
+print("Torch version: ", torch.__version__)
+print("Torch CUDA version: ", torch.version.cuda)
+print("CUDA available?: ", torch.cuda.is_available())
+model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3)
+total_params = sum(p.numel() for p in model.parameters())
+dtype = next(model.parameters()).dtype
+bPP = total_params*dtype.itemsize / (np.size(gt))
+print(model)
+model.to(device)
+
+# Loss fn and optimizer
+lossfn = nn.MSELoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
 
 # Output directory creation
 parent_str = "./outputs"
@@ -138,6 +140,7 @@ for epoch in range(1, max_epochs+1):
                 im = model(constant_pixel_in)
             imnp = im.detach().cpu().numpy().astype(int)
         imnp = np.reshape(imnp, (h, w, 3))
+        mse = np.mean((gt[i] - imnp)**2)
 
         if torch.cuda.is_available():
             del im
@@ -147,7 +150,9 @@ for epoch in range(1, max_epochs+1):
         fig1, ax1 = plt.subplots(nrows=1, ncols=2, figsize=(10, 4))
         ax1[0].imshow(gt.astype(int))
         ax1[1].imshow(imnp)
-        fig1.suptitle(input_file + " Ground Truth vs Epoch " + format(epoch, ",") + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ","))
+        fig1.suptitle(input_file + " Ground Truth vs Epoch " + format(epoch, ",")
+                      + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ",") + " " + str(dtype)
+                      + "\nMSE: " + format(mse, ",.2f") + " BPP: " + format(bPP, ",.2f")) # also save output image)
         filename = dir_str + "/" + input_file + "Epoch" + str(epoch) + ".png"
         plt.savefig(filename)
         plt.close(fig1)  

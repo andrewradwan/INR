@@ -65,14 +65,16 @@ class SineActivationMLP(nn.Module):
 
 # Ground truth tensor setup
 # input_files = ["dog2.png", "dog5.png", "dog10.png"]
-# input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
-input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
+input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
+# input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
+# input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
 n_files = len(input_files)
 h, w = -1, -1
 gt_list = []
 gt_flattened_list = []
 for file in input_files:
-    with Image.open(file) as img:
+    file = Path("./inputs/" + file)
+    with Image.open(file).convert("RGB") as img:
         gt = np.asarray(img)
         gt_list.append(gt)
         h, w = gt.shape[0], gt.shape[1]
@@ -95,7 +97,7 @@ print("Running on: ", device)
 print("Torch version: ", torch.__version__)
 print("Torch CUDA version: ", torch.version.cuda)
 print("CUDA available?: ", torch.cuda.is_available())
-model = SineActivationMLP(input_dim=2, hidden_dim=64, output_dim=3, n_layers=6, n_trainable_weights=2, n_func_weights=n_files)
+model = SineActivationMLP(input_dim=2, hidden_dim=128, output_dim=3, n_layers=6, n_trainable_weights=2, n_func_weights=n_files)
 total_params = sum(p.numel() for p in model.parameters())
 dtype = next(model.parameters()).dtype
 bPP = total_params*dtype.itemsize / (n_files*np.size(gt))
@@ -195,7 +197,7 @@ for epoch in range(1, max_epochs+1):
                 del im
                 torch.cuda.empty_cache()
         fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ",")
-                        + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ",")
+                        + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ",") + " " + str(dtype)
                         + "\nMSE: " + format(total_MSE/n_files, ",.2f") + " BPP: " + format(bPP, ",.2f")) # also save output image
         filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
         plt.savefig(filename)
