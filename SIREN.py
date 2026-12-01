@@ -89,6 +89,7 @@ while(True):
         dir_str = parent_str + "/" + string + "__" + input_file
         Path(dir_str).mkdir(parents=True, exist_ok=True)
         break
+
 if(torch.cuda.is_available()):
     constant_pixel_in = coords_flattened.to(device)
     constant_gt_pixel = gt_flattened.to(device)

@@ -36,38 +36,64 @@ class SineActivationMLP(nn.Module):
             nn.init.uniform_(self.fc[i][0].weight, a=-1 / input_dim, b=1 / input_dim)
             for j in range(1, 6):
                 num_input = self.fc[i][j].weight.size(1)
-                bound = np.sqrt(6 / num_input) / 30.0
+                bound = np.sqrt(6 / num_input) / OMEGA
                 nn.init.uniform_(self.fc[i][j].weight, a=-bound, b=bound)
 
     def forward(self, x, net_idx):
-        # Compute coefficient
-        c = (self.n_func_weights - 1 - net_idx) / (self.n_func_weights - 1)
-        alphas = [c, 1.0 - c]  # Assumes n_trainable_weights == 2
+        # Ensure net_idx is a 1D tensor of shape (B,) even if a single scalar is passed
+        if net_idx.ndim == 0:
+            net_idx = net_idx.unsqueeze(0)
+
+
+        # Compute coefficients for all indices at once: shape (B,)
+        c = (self.n_func_weights - 1 - net_idx.float()) / (self.n_func_weights - 1)
+        # Stack into shape (B, 2) -> (batch_size, n_trainable_weights)
+        alphas = torch.stack([c, 1.0 - c], dim=-1)
+
 
         for i in range(self.n_layers):
-            # Start from zero tensors matching the shape of the first basis layer
-            w = torch.zeros_like(self.fc[0][i].weight)
-            b = torch.zeros_like(self.fc[0][i].bias)
+            # Stack basis weights & biases across the J trainable networks
+            # w_basis shape: (J, out_features, in_features)
+            # b_basis shape: (J, out_features)
+            w_basis = torch.stack(
+                [self.fc[j][i].weight for j in range(self.n_trainable_weights)], dim=0
+            )
+            b_basis = torch.stack(
+                [self.fc[j][i].bias for j in range(self.n_trainable_weights)], dim=0
+            )
 
-            # Sum weighted parameters across the N trainable basis networks
-            for j in range(self.n_trainable_weights):
-                w = w + alphas[j] * self.fc[j][i].weight
-                b = b + alphas[j] * self.fc[j][i].bias
 
-            x = nn.functional.linear(x, w, b)
+            # Blend weights and biases across basis networks (J) for each index (B)
+            # w shape: (B, out_features, in_features)
+            # b shape: (B, out_features)
+            w = torch.einsum('bj,joi->boi', alphas, w_basis)
+            b = torch.einsum('bj,jo->bo', alphas, b_basis)
+
+
+            # Apply batched linear layer
             if i == 0:
-                x = torch.sin(30.0 * x)
-            elif i < self.n_layers - 1:
-                x = torch.sin(x)
-        return x
+                # First layer: x is shared across all networks with shape (P, in_features)
+                # Output shape: (B, P, out_features)
+                x = torch.einsum('pi,boi->bpo', x, w) + b.unsqueeze(1)
+            else:
+                # Subsequent layers: x already has batch dim B with shape (B, P, in_features)
+                # Output shape: (B, P, out_features)
+                x = torch.einsum('bpi,boi->bpo', x, w) + b.unsqueeze(1)
+            if i < self.n_layers - 1:
+                x = torch.sin(OMEGA * x)
+            
 
 
+        return x  # Final shape: (B, P, out_features)
+
+
+OMEGA = 30
 
 # Ground truth tensor setup
 # input_files = ["dog2.png", "dog5.png", "dog10.png"]
-input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
+# input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
 # input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
-# input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
+input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
 n_files = len(input_files)
 h, w = -1, -1
 gt_list = []
@@ -76,13 +102,14 @@ for file in input_files:
     file = Path("./inputs/" + file)
     with Image.open(file).convert("RGB") as img:
         gt = np.asarray(img)
+        gt = (gt / 127.5) - 1.0
         gt_list.append(gt)
         h, w = gt.shape[0], gt.shape[1]
         gt_tensor = torch.from_numpy(gt).float()
         gt_flattened_list.append(gt_tensor.reshape(-1, gt_tensor.shape[-1]))
 
 # Coordinate tensor setup
-x, y = np.meshgrid(np.arange(h), np.arange(w), indexing='ij')
+x, y = np.meshgrid(np.linspace(-1, 1, h), np.linspace(-1, 1, w), indexing='ij')
 coords = np.dstack((x, y))
 coords_tensor = torch.from_numpy(coords).float()
 coords_flattened = coords_tensor.reshape(-1, coords_tensor.shape[-1])
@@ -102,11 +129,14 @@ total_params = sum(p.numel() for p in model.parameters())
 dtype = next(model.parameters()).dtype
 bPP = total_params*dtype.itemsize / (n_files*np.size(gt))
 print(model)
-model.to(device)
+model = model.to(device)
 
 # Loss fn and optimizer
 lossfn = nn.MSELoss()
 optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# scheduler
+scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100], gamma=.1)
 
 # Output directory creation
 parent_str = "./outputs_ws"
@@ -128,9 +158,11 @@ while(True):
         dir_str = parent_str + "/" + string + "__" + input_files[0]
         Path(dir_str).mkdir(parents=True, exist_ok=True)
         break
+
 if(torch.cuda.is_available()):
     constant_pixel_in = coords_flattened.to(device)
-    constant_gt_pixels = [gt.to(device) for gt in gt_flattened_list]
+    constant_gt_pixels = torch.stack(gt_flattened_list).to(device)
+    constant_indicies = torch.tensor(list(range(n_files))).to(device)
 
 # Training loop
 max_epochs = 10000
@@ -159,12 +191,16 @@ for epoch in range(1, max_epochs+1):
 
     if(torch.cuda.is_available()):
         for img in constant_gt_pixels:
+            # Run model
             optimizer.zero_grad(set_to_none=True)
-            outputs = model(constant_pixel_in)
-            loss = lossfn(outputs, img)
+
+            outputs = model(constant_pixel_in, constant_indicies)
+
+            loss = lossfn(outputs, constant_gt_pixels)
             loss.backward()
             optimizer.step()
 
+    scheduler.step()
     loss_array.append(loss.item())
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
@@ -178,26 +214,37 @@ for epoch in range(1, max_epochs+1):
         # fig1 image comparison
         total_MSE = 0
         fig1, ax1 = plt.subplots(nrows=2, ncols=n_files, figsize=(10, 4))
-        for i in range(n_files):
-            # generate image from model
-            with torch.no_grad():
-                if(not torch.cuda.is_available()):
+        if(not torch.cuda.is_available()):
+            for i in range(n_files):
+                # generate image from model
+                with torch.no_grad():
                     im = model(coords_flattened, i)
-                if(torch.cuda.is_available()):
-                    im = model(constant_pixel_in, i)
-                imnp = im.detach().cpu().numpy().astype(int)
-            imnp = np.reshape(imnp, (h, w, 3))
-            total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
+                    imnp = im.detach().cpu().numpy().astype(int)
+                imnp = np.reshape(imnp, (h, w, 3))
+                total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
+                # plot
+                ax1[0,i].imshow(((gt_list[i]+1)*128).astype(int))
+                ax1[1,i].imshow(((imnp+1)*128).astype(int))
+                
 
-            # plot
-            ax1[0,i].imshow(gt_list[i].astype(int))
-            ax1[1,i].imshow(imnp)
+        if(torch.cuda.is_available()):
+            vid = model(constant_pixel_in, constant_indicies)
+            npvid = vid.detach().cpu().numpy()
+            for i in range(n_files):
+                imnp = npvid[i,:,:]
+                imnp = imnp.reshape(*gt_list[0].shape)
+                total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
+
+                # plot
+                ax1[0,i].imshow(((gt_list[i]+1)*128).astype(int))
+                ax1[1,i].imshow(((imnp+1)*128).astype(int))
             # free image from memory
-            if torch.cuda.is_available():
-                del im
-                torch.cuda.empty_cache()
+            del vid
+            torch.cuda.empty_cache()
+            
+
         fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ",")
-                        + "\nLoss: " + format(loss_array[-1], ",.2f") + " Params: " + format(total_params, ",") + " " + str(dtype)
+                        + "\nLoss: " + format(loss_array[-1], ".2e") + " Params: " + format(total_params, ",") + " " + str(dtype)
                         + "\nMSE: " + format(total_MSE/n_files, ",.2f") + " BPP: " + format(bPP, ",.2f")) # also save output image
         filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
         plt.savefig(filename)
