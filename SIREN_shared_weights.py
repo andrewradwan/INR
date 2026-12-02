@@ -91,7 +91,7 @@ class SineActivationMLP(nn.Module):
 
 
 OMEGA = 30
-VIDEO = False
+VIDEO = True
 FRAMES = 3
 VOFFSET = 2
 
@@ -244,7 +244,7 @@ for epoch in range(1, max_epochs+1):
             # video out
             with torch.no_grad():
                 if (torch.cuda.is_available()):
-                    vid = model(constant_coords_in, indicies)
+                    vid = model(constant_coords_in, constant_indicies)
                 if not (torch.cuda.is_available()):
                     vid = model(coords_flattened, indicies)
                 npvid = vid.detach().cpu().numpy()
@@ -256,7 +256,7 @@ for epoch in range(1, max_epochs+1):
             psnr = 10*np.log10((255**2)/mse)
 
             fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".mp4"
+            filename = dir_str + "/" + video_file + "Epoch" + str(epoch) + ".mp4"
             out = cv2.VideoWriter(filename, fourcc, fps, (w, 2*h))
 
             npvid = np.concatenate((npvid, np.array(gt_list)), axis=1) # .transpose(0, 2, 1, 3)
@@ -301,7 +301,7 @@ for epoch in range(1, max_epochs+1):
             # generate image from model
             with torch.no_grad():
                 if (torch.cuda.is_available()):
-                    ims = model(constant_coords_in, indicies)
+                    ims = model(constant_coords_in, constant_indicies)
                 if not (torch.cuda.is_available()):
                     ims = model(coords_flattened, indicies)
                 imsnp = ims.detach().cpu().numpy()
