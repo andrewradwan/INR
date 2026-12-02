@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 import csv
 import os
+import random
 
 class SineActivationMLP(nn.Module):
     def __init__(self, input_dim, hidden_dim, output_dim, n_layers, n_trainable_weights, n_func_weights):
@@ -92,8 +93,9 @@ class SineActivationMLP(nn.Module):
 
 OMEGA = 30
 VIDEO = True
-FRAMES = 3
+FRAMES = 20
 VOFFSET = 2
+SHUFFLE = True
 
 # Ground truth tensor setup
 input_files = ["dog2.png", "dog5.png", "dog10.png"]
@@ -141,6 +143,14 @@ if not VIDEO:
             gt_tensor = torch.from_numpy(gt).float()
             gt_flattened_list.append(gt_tensor.reshape(-1, gt_tensor.shape[-1]))
 
+if SHUFFLE:
+    # rng = np.random.default_rng(seed=100)
+    # rand_ind = rng.permutation(FRAMES)
+    # gt_list = gt_list[rand_ind]
+    # gt_flattened_list = gt_flattened_list[rand_ind]
+    seed = 537279
+    random.Random(seed).shuffle(gt_list)
+    random.Random(seed).shuffle(gt_flattened_list)
 # Coordinate tensor setup
 x, y = np.meshgrid(np.linspace(-1, 1, h), np.linspace(-1, 1, w), indexing='ij')
 coords = np.dstack((x, y))
@@ -188,7 +198,10 @@ while(True):
         i = i + 1
         continue
     else:
-        dir_str = parent_str + "/" + string + "__" + input_files[0]
+        if VIDEO:
+            dir_str = parent_str + "/" + string + "__" + video_file
+        if not VIDEO:
+            dir_str = parent_str + "/" + string + "__" + input_files[0]
         Path(dir_str).mkdir(parents=True, exist_ok=True)
         break
 
@@ -232,7 +245,7 @@ for epoch in range(1, max_epochs+1):
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 10) == 0):
+    if(np.mod(epoch, 100) == 0):
         model.eval()
 
         # save model
@@ -259,7 +272,7 @@ for epoch in range(1, max_epochs+1):
             filename = dir_str + "/" + video_file + "Epoch" + str(epoch) + ".mp4"
             out = cv2.VideoWriter(filename, fourcc, fps, (w, 2*h))
 
-            npvid = np.concatenate((npvid, np.array(gt_list)), axis=1) # .transpose(0, 2, 1, 3)
+            npvid = np.concatenate((npvid, gt_scaled), axis=1) # .transpose(0, 2, 1, 3)
 
             
             for i in range(n_files):
@@ -272,10 +285,8 @@ for epoch in range(1, max_epochs+1):
 
             # CSV out
             filename = dir_str + "/metrics.csv"
-
             # Check if the file already exists so we only write the header row once
             file_exists = os.path.isfile(filename)
-
             # Define column headers and the current row's data
             headers = ["Epoch", "Loss", "PSNR", "Total Params", "Dtype", "BPP"]
             row = [
@@ -286,7 +297,6 @@ for epoch in range(1, max_epochs+1):
                 str(dtype),
                 f"{bPP:.3f}"
             ]
-
             # Open in append mode ('a') to add a new row every time this runs
             with open(filename, mode="a", newline="") as f:
                 writer = csv.writer(f)
