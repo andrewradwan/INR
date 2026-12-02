@@ -121,7 +121,6 @@ if VIDEO:
             break
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         gt = np.asarray(frame_rgb)
-        print(gt)
         gt = np.clip((gt / 127.5) - 1.0, -1.0, 1.0)
         gt_list.append(gt)
         h, w = gt.shape[0], gt.shape[1]
@@ -265,7 +264,7 @@ for epoch in range(1, max_epochs+1):
 
                 npvid = np.concatenate((npvid, np.array(gt_list)), axis=1) # .transpose(0, 2, 1, 3)
 
-                npvid = np.clip(((npvid+1)*127.5), 0, 255).astype(np.uint8) 
+                npvid = np.clip(((npvid+1)*127.5), 0, 255).astype(np.uint8)
                 for i in range(n_files):
                     out.write(npvid[i])
                 out.release()
@@ -333,7 +332,7 @@ for epoch in range(1, max_epochs+1):
 
             fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ",")
                             + "\nLoss: " + format(loss_array[-1], ".2e") + " Params: " + format(total_params, ",") + " " + str(dtype)
-                            + "\nMSE: " + format(total_MSE/n_files, ",.2f") + " BPP: " + format(bPP, ",.2f")) # also save output image
+                            + "\nMSE: " + format(total_MSE/n_files, ",.2f") + " BPP: " + format(bPP, ",.2f"))
             filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
             plt.savefig(filename)
             plt.close(fig1)  
