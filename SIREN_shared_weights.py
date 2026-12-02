@@ -90,6 +90,22 @@ class SineActivationMLP(nn.Module):
 
         return x  # Final shape: (B, P, out_features)
 
+def marginal_entropy(x):
+    bins = np.zeros(256)
+    np.add.at(bins, x, 1)
+
+    bins = bins / np.size(x)
+    t = bins * np.log2(bins, out=np.zeros_like(bins, dtype=float), where=(bins > 0))
+    return -1 * sum(t)
+
+def joint_entropy(x,y):
+    bins = np.zeros(256)
+    np.add.at(bins, x, 1)
+    np.add.at(bins, y, 1)
+
+    bins = bins / (np.size(x)*2)
+    t = bins * np.log2(bins, out=np.zeros_like(bins, dtype=float), where=(bins > 0))
+    return -1 * sum(t)
 
 OMEGA = 30
 VIDEO = True
@@ -107,8 +123,33 @@ video_file = "BigBuckBunny_320x180.mp4"
 n_files = -1
 h, w = -1, -1
 gt_list = []
+gtint8_list = []
 gt_flattened_list = []
 fps = -1
+
+# Output directory creation
+parent_str = "./outputs_ws"
+parent_dir = Path(parent_str)
+parent_dir.mkdir(parents=True, exist_ok=True)
+i = 0
+while(True):
+    string = "test" + str(i)
+
+    matching_dirs = [
+    d for d in parent_dir.iterdir() 
+    if d.is_dir() and string in d.name
+    ]
+
+    if matching_dirs != []:
+        i = i + 1
+        continue
+    else:
+        if VIDEO:
+            dir_str = parent_str + "/" + string + "__" + video_file
+        if not VIDEO:
+            dir_str = parent_str + "/" + string + "__" + input_files[0]
+        Path(dir_str).mkdir(parents=True, exist_ok=True)
+        break
 
 if VIDEO:
     n_files = FRAMES
@@ -122,8 +163,9 @@ if VIDEO:
         if not ret:
             break
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        gt = np.asarray(frame_rgb)
-        gt = np.clip((gt / 127.5) - 1.0, -1.0, 1.0)
+        gtint8 = np.asarray(frame_rgb)
+        gtint8_list.append(gtint8)
+        gt = np.clip((gtint8 / 127.5) - 1.0, -1.0, 1.0)
         gt_list.append(gt)
         h, w = gt.shape[0], gt.shape[1]
         gt_tensor = torch.from_numpy(gt).float()
@@ -136,21 +178,31 @@ if not VIDEO:
     for file in input_files:
         file = Path("./inputs/" + file)
         with Image.open(file).convert("RGB") as img:
-            gt = np.asarray(img)
-            gt = np.clip((gt / 127.5) - 1.0, -1.0, 1.0)
+            gtint8 = np.asarray(img)
+            gtint8_list.append(gtint8)
+            gt = np.clip((gtint8 / 127.5) - 1.0, -1.0, 1.0)
             gt_list.append(gt)
             h, w = gt.shape[0], gt.shape[1]
             gt_tensor = torch.from_numpy(gt).float()
             gt_flattened_list.append(gt_tensor.reshape(-1, gt_tensor.shape[-1]))
 
+image_indices = list(range(n_files))
 if SHUFFLE:
-    # rng = np.random.default_rng(seed=100)
-    # rand_ind = rng.permutation(FRAMES)
-    # gt_list = gt_list[rand_ind]
-    # gt_flattened_list = gt_flattened_list[rand_ind]
     seed = 537279
+    random.Random(seed).shuffle(image_indices)
     random.Random(seed).shuffle(gt_list)
     random.Random(seed).shuffle(gt_flattened_list)
+
+# mutual information between images
+m_info = []
+for i in range(n_files - 1):
+    m_info.append(marginal_entropy(gtint8_list[i]) + marginal_entropy(gtint8_list[i+1]) - joint_entropy(gtint8_list[i], gtint8_list[i+1]))
+
+with open(dir_str + "/mutualInformation.txt", "w", encoding="utf-8") as file:
+    for i in range(n_files - 1):
+        line = "(" + str(image_indices[i]) + "->" + str(image_indices[i+1]) + ") = " + str(m_info[i]) + "\n"
+        file.write(line)
+
 # Coordinate tensor setup
 x, y = np.meshgrid(np.linspace(-1, 1, h), np.linspace(-1, 1, w), indexing='ij')
 coords = np.dstack((x, y))
@@ -180,30 +232,6 @@ optimizer = optim.Adam(model.parameters(), lr=0.001)
 
 # scheduler
 scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100], gamma=.1)
-
-# Output directory creation
-parent_str = "./outputs_ws"
-parent_dir = Path(parent_str)
-parent_dir.mkdir(parents=True, exist_ok=True)
-i = 0
-while(True):
-    string = "test" + str(i)
-
-    matching_dirs = [
-    d for d in parent_dir.iterdir() 
-    if d.is_dir() and string in d.name
-    ]
-
-    if matching_dirs != []:
-        i = i + 1
-        continue
-    else:
-        if VIDEO:
-            dir_str = parent_str + "/" + string + "__" + video_file
-        if not VIDEO:
-            dir_str = parent_str + "/" + string + "__" + input_files[0]
-        Path(dir_str).mkdir(parents=True, exist_ok=True)
-        break
 
 if(torch.cuda.is_available()):
     constant_coords_in = coords_flattened.to(device)
