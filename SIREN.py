@@ -36,8 +36,8 @@ class SineActivationMLP(nn.Module):
 OMEGA = 30
 
 # Ground truth tensor setup
-input_file = "dog10.png"
-#input_file = "kodim06.png"
+#input_file = "dog10.png"
+input_file = "kodim06.png"
 #input_file = "rgb.jpg"
 file = Path("./inputs/" + input_file)
 img = Image.open(file)
@@ -136,7 +136,7 @@ for epoch in range(1, max_epochs+1):
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 5) == 0):
+    if(np.mod(epoch, 100) == 0):
         model.eval()
 
         # save model
@@ -150,8 +150,10 @@ for epoch in range(1, max_epochs+1):
                 im = model(constant_pixel_in)
             imnp = im.detach().cpu().numpy()
         imnp = np.reshape(imnp, (h, w, 3))
-        mse = np.mean((gt - imnp)**2)
         imnp = np.clip(((imnp+1)*127.5), 0, 255).astype(np.uint8)
+        gt_scaled = np.clip(((gt+1)*127.5), 0, 255).astype(int)
+        mse = np.mean((gt_scaled - imnp)**2)
+        psnr = 10*np.log10((255**2)/mse)
 
         if torch.cuda.is_available():
             del im
@@ -159,11 +161,11 @@ for epoch in range(1, max_epochs+1):
 
         # fig1 image comparison
         fig1, ax1 = plt.subplots(nrows=1, ncols=2, figsize=(10, 4))
-        ax1[0].imshow(((gt+1)*127.5).astype(int))
+        ax1[0].imshow(gt_scaled)
         ax1[1].imshow(imnp)
         fig1.suptitle(input_file + " Ground Truth vs Epoch " + format(epoch, ",")
                       + "\nLoss: " + format(loss_array[-1], ",.2e") + " Params: " + format(total_params, ",") + " " + str(dtype)
-                      + "\nMSE: " + format(mse, ",.2f") + " BPP: " + format(bPP, ",.2f")) 
+                      + "\nPSNR: " + format(psnr, ",.2f") + "dB BPP: " + format(bPP, ",.3f")) 
         filename = dir_str + "/" + input_file + "Epoch" + str(epoch) + ".png"
         plt.savefig(filename)
         plt.close(fig1)

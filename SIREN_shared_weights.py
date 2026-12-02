@@ -91,15 +91,15 @@ class SineActivationMLP(nn.Module):
 
 
 OMEGA = 30
-VIDEO = True
-FRAMES = 20
+VIDEO = False
+FRAMES = 3
 VOFFSET = 2
 
 # Ground truth tensor setup
-# input_files = ["dog2.png", "dog5.png", "dog10.png"]
+input_files = ["dog2.png", "dog5.png", "dog10.png"]
 # input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
 # input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
-input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
+# input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
 video_file = "BigBuckBunny_320x180.mp4"
 
 n_files = -1
@@ -193,85 +193,82 @@ while(True):
         break
 
 if(torch.cuda.is_available()):
-    constant_pixel_in = coords_flattened.to(device)
+    constant_coords_in = coords_flattened.to(device)
     constant_gt_pixels = torch.stack(gt_flattened_list).to(device)
     constant_indicies = torch.tensor(list(range(n_files))).to(device)
+if(not torch.cuda.is_available()):
+    gt_pixels = torch.stack(gt_flattened_list)
+    indicies = torch.tensor(list(range(n_files)))
 
 # Training loop
 max_epochs = 10000
 loss_array = []
+
 for epoch in range(1, max_epochs+1):
     model.train()
 
     if(not torch.cuda.is_available()):
-        # Batch train
-        for idx, batch in enumerate(loader):
-            # Load data
-            pixel_in = batch[0].to(device)
-            gt_pixel = [pixel.to(device) for pixel in batch[1:]]
+        # Run model
+        optimizer.zero_grad(set_to_none=True)
+        outputs = model(coords_flattened, indicies)
 
-            # Run model
-            total_loss = 0
-            optimizer.zero_grad(set_to_none=True)
-            for j in range(n_files):
-                outputs = model(pixel_in, j)
-
-                # Loss and update
-                loss = lossfn(outputs, gt_pixel[j])
-                total_loss = total_loss + loss
-            total_loss.backward()
-            optimizer.step()
+        # Loss and update
+        loss = lossfn(outputs, gt_pixels)
+        loss.backward()
+        optimizer.step()
 
     if(torch.cuda.is_available()):
-        for img in constant_gt_pixels:
-            # Run model
-            optimizer.zero_grad(set_to_none=True)
+        # Run model
+        optimizer.zero_grad(set_to_none=True)
 
-            outputs = model(constant_pixel_in, constant_indicies)
+        outputs = model(constant_coords_in, constant_indicies)
 
-            loss = lossfn(outputs, constant_gt_pixels)
-            loss.backward()
-            optimizer.step()
+        loss = lossfn(outputs, constant_gt_pixels)
+        loss.backward()
+        optimizer.step()
 
     scheduler.step()
     loss_array.append(loss.item())
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 50) == 0):
+    if(np.mod(epoch, 10) == 0):
         model.eval()
 
         # save model
         torch.save(model.state_dict(), dir_str + "/" + input_files[0] + " weights.pth")
 
-        total_MSE = 0
+        psnr = 0
         # fig1 video comparison
         if VIDEO:
             # video out
-            if(torch.cuda.is_available()):
-                vid = model(constant_pixel_in, constant_indicies)
+            with torch.no_grad():
+                if (torch.cuda.is_available()):
+                    vid = model(constant_coords_in, indicies)
+                if not (torch.cuda.is_available()):
+                    vid = model(coords_flattened, indicies)
                 npvid = vid.detach().cpu().numpy()
-                n_frames = len(gt_list)
-                npvid = npvid.reshape(len(gt_list), *gt_list[0].shape)
 
-                for i in range(n_files):
-                    imnp = npvid[i,:,:,:]
-                    total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
+            npvid = npvid.reshape(len(gt_list), *gt_list[0].shape)
+            npvid = np.clip(((npvid+1)*127.5), 0, 255).astype(np.uint8)
+            gt_scaled = np.clip(((np.asarray(gt_list)+1)*127.5), 0, 255).astype(np.uint8)
+            mse = np.mean((gt_scaled - npvid)**2)
+            psnr = 10*np.log10((255**2)/mse)
 
-                fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".mp4"
-                out = cv2.VideoWriter(filename, fourcc, fps, (w, 2*h))
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".mp4"
+            out = cv2.VideoWriter(filename, fourcc, fps, (w, 2*h))
 
-                npvid = np.concatenate((npvid, np.array(gt_list)), axis=1) # .transpose(0, 2, 1, 3)
+            npvid = np.concatenate((npvid, np.array(gt_list)), axis=1) # .transpose(0, 2, 1, 3)
 
-                npvid = np.clip(((npvid+1)*127.5), 0, 255).astype(np.uint8)
-                for i in range(n_files):
-                    out.write(npvid[i])
-                out.release()
+            
+            for i in range(n_files):
+                out.write(npvid[i])
+            out.release()
 
-                # free image from memory
-                del vid
-                torch.cuda.empty_cache()
+            # free image from memory
+            del vid
+            torch.cuda.empty_cache()
 
             # CSV out
             filename = dir_str + "/metrics.csv"
@@ -280,14 +277,14 @@ for epoch in range(1, max_epochs+1):
             file_exists = os.path.isfile(filename)
 
             # Define column headers and the current row's data
-            headers = ["Epoch", "Loss", "MSE", "Total Params", "Dtype", "BPP"]
+            headers = ["Epoch", "Loss", "PSNR", "Total Params", "Dtype", "BPP"]
             row = [
                 epoch,
                 f"{loss_array[-1]:.2e}",
-                f"{total_MSE / n_files:.2f}",
+                f"{psnr:.2f}",
                 total_params,
                 str(dtype),
-                f"{bPP:.2f}"
+                f"{bPP:.3f}"
             ]
 
             # Open in append mode ('a') to add a new row every time this runs
@@ -301,38 +298,32 @@ for epoch in range(1, max_epochs+1):
         # fig1 image comparison
         if not VIDEO:
             fig1, ax1 = plt.subplots(nrows=2, ncols=n_files, figsize=(10, 4))
-            if(not torch.cuda.is_available()):
-                for i in range(n_files):
-                    # generate image from model
-                    with torch.no_grad():
-                        im = model(coords_flattened, i)
-                        imnp = im.detach().cpu().numpy().astype(int)
-                    imnp = np.reshape(imnp, (h, w, 3))
-                    total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
-                    # plot
-                    ax1[0,i].imshow(((gt_list[i]+1)*127.5).astype(int))
-                    ax1[1,i].imshow(((imnp+1)*127.5).astype(int))
-                    
+            # generate image from model
+            with torch.no_grad():
+                if (torch.cuda.is_available()):
+                    ims = model(constant_coords_in, indicies)
+                if not (torch.cuda.is_available()):
+                    ims = model(coords_flattened, indicies)
+                imsnp = ims.detach().cpu().numpy()
+            imsnp = np.reshape(imsnp, (n_files, h, w, 3))
+            imsnp = np.clip(((imsnp+1)*127.5), 0, 255).astype(np.uint8)
+            gt_scaled = np.clip(((np.asarray(gt_list)+1)*127.5), 0, 255).astype(np.uint8)
 
-            if(torch.cuda.is_available()):
-                vid = model(constant_pixel_in, constant_indicies)
-                npvid = vid.detach().cpu().numpy()
-                for i in range(n_files):
-                    imnp = npvid[i,:,:]
-                    imnp = imnp.reshape(*gt_list[0].shape)
-                    total_MSE = total_MSE + np.mean((gt_list[i] - imnp)**2)
+            mse = np.mean((gt_scaled - imsnp)**2)
+            psnr = 10*np.log10((255**2)/mse)
 
-                    # plot
-                    ax1[0,i].imshow(((gt_list[i]+1)*127.5).astype(int))
-                    ax1[1,i].imshow(((imnp+1)*127.5).astype(int))
-                # free image from memory
-                del vid
-                torch.cuda.empty_cache()
+            # plot
+            for i in range(n_files):
+                ax1[0,i].imshow(gt_scaled[i,:,:,:])
+                ax1[1,i].imshow(imsnp[i,:,:,:])
+                
+            del ims
+            torch.cuda.empty_cache()
                 
 
             fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ",")
                             + "\nLoss: " + format(loss_array[-1], ".2e") + " Params: " + format(total_params, ",") + " " + str(dtype)
-                            + "\nMSE: " + format(total_MSE/n_files, ",.2f") + " BPP: " + format(bPP, ",.2f"))
+                            + "\nPSNR: " + format(psnr, ",.2f") + "dB BPP: " + format(bPP, ",.3f"))
             filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
             plt.savefig(filename)
             plt.close(fig1)  
