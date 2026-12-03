@@ -107,18 +107,21 @@ def joint_entropy(x,y):
     t = bins * np.log2(bins, out=np.zeros_like(bins, dtype=float), where=(bins > 0))
     return -1 * sum(t)
 
-OMEGA = 30
-VIDEO = True
-FRAMES = 20
-VOFFSET = 2
-SHUFFLE = True
+OMEGA = 30              # applied to hidden sine activations
+VIDEO = False            # video input
+FRAMES = 20             # frame cap on video input
+VOFFSET = 2             # offset from start of video in seconds
+SHUFFLE = False         # shuffles images
+DIRECTORY_MODE = True   # reads all files from a directory
+RESIZE = True           # resizes input until less than MAXW, preserves aspect ratio
+MAXW = 300              # max width when resized
 
 # Ground truth tensor setup
 input_files = ["dog2.png", "dog5.png", "dog10.png"]
 # input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
 # input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
-# input_files = ["videoframe_52105.png", "videoframe_52389.png", "videoframe_53072.png", "videoframe_54089.png", "videoframe_57155.png", "videoframe_59055.png", "videoframe_59855.png"]
 video_file = "BigBuckBunny_320x180.mp4"
+directory_name = "multi_view_dinos"
 
 n_files = -1
 h, w = -1, -1
@@ -147,7 +150,10 @@ while(True):
         if VIDEO:
             dir_str = parent_str + "/" + string + "__" + video_file
         if not VIDEO:
-            dir_str = parent_str + "/" + string + "__" + input_files[0]
+            if DIRECTORY_MODE:
+                dir_str = parent_str + "/" + string + "__" + directory_name
+            if not DIRECTORY_MODE:
+                dir_str = parent_str + "/" + string + "__" + input_files[0]
         Path(dir_str).mkdir(parents=True, exist_ok=True)
         break
 
@@ -159,6 +165,8 @@ if VIDEO:
     i = 0
     while vid.isOpened() and i < FRAMES:
         fps = vid.get(cv2.CAP_PROP_FPS)
+        # caputure non consecutive frames
+        # vid.set(cv2.CAP_PROP_POS_MSEC, 10000*i+1)# here
         ret, frame = vid.read()
         if not ret:
             break
@@ -174,10 +182,16 @@ if VIDEO:
     vid.release()
 
 if not VIDEO:
+    if DIRECTORY_MODE:
+        directory = Path("./inputs/" + directory_name)
+        input_files = [directory_name + "/" + f.name for f in directory.iterdir() if f.is_file()]
     n_files = len(input_files)
     for file in input_files:
         file = Path("./inputs/" + file)
         with Image.open(file).convert("RGB") as img:
+            if RESIZE:
+                while(img.width > MAXW):
+                    img = img.resize((int(img.width/2), int(img.height/2)), Image.Resampling.LANCZOS)
             gtint8 = np.asarray(img)
             gtint8_list.append(gtint8)
             gt = np.clip((gtint8 / 127.5) - 1.0, -1.0, 1.0)
@@ -185,6 +199,8 @@ if not VIDEO:
             h, w = gt.shape[0], gt.shape[1]
             gt_tensor = torch.from_numpy(gt).float()
             gt_flattened_list.append(gt_tensor.reshape(-1, gt_tensor.shape[-1]))
+
+
 
 image_indices = list(range(n_files))
 if SHUFFLE:
@@ -277,7 +293,10 @@ for epoch in range(1, max_epochs+1):
         model.eval()
 
         # save model
-        torch.save(model.state_dict(), dir_str + "/" + input_files[0] + " weights.pth")
+        if DIRECTORY_MODE:
+            torch.save(model.state_dict(), dir_str + "/" + directory_name + "weights.pth")
+        if not DIRECTORY_MODE:
+            torch.save(model.state_dict(), dir_str + "/" + input_files[0] + "weights.pth")
 
         psnr = 0
         # fig1 video comparison
@@ -335,7 +354,6 @@ for epoch in range(1, max_epochs+1):
 
         # fig1 image comparison
         if not VIDEO:
-            fig1, ax1 = plt.subplots(nrows=2, ncols=n_files, figsize=(10, 4))
             # generate image from model
             with torch.no_grad():
                 if (torch.cuda.is_available()):
@@ -350,21 +368,35 @@ for epoch in range(1, max_epochs+1):
             mse = np.mean((gt_scaled - imsnp)**2)
             psnr = 10*np.log10((255**2)/mse)
 
-            # plot
-            for i in range(n_files):
-                ax1[0,i].imshow(gt_scaled[i,:,:,:])
-                ax1[1,i].imshow(imsnp[i,:,:,:])
-                
-            del ims
-            torch.cuda.empty_cache()
-                
+            # determine how many figures to generate
+            filespfigure = n_files
+            figures = 1
+            while (filespfigure > 5):
+                filespfigure = filespfigure // 2
+                figures = figures + 1
 
-            fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ",")
-                            + "\nLoss: " + format(loss_array[-1], ".2e") + " Params: " + format(total_params, ",") + " " + str(dtype)
-                            + "\nPSNR: " + format(psnr, ",.2f") + "dB BPP: " + format(bPP, ",.3f"))
-            filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
+            # generate figure
+            fig1, ax1 = plt.subplots(nrows=2 * figures, ncols=filespfigure, figsize=(10, 4 * figures))
+            for currfig in range(figures):
+                # plot
+                for i in range(filespfigure):
+                    index = currfig*filespfigure + i
+                    ax1[currfig*2,i].imshow(gt_scaled[index,:,:,:])
+                    ax1[currfig*2+1,i].imshow(imsnp[index,:,:,:])
+
+            fig1.suptitle(input_files[0] + " Ground Truth vs Epoch " + format(epoch, ',') + "\nLoss: " + format(loss_array[-1], '.2e') + " Params: " + format(total_params, ',') + " " + str(dtype) + "\nPSNR: " + format(psnr, ',.2f') + " dB BPP: " + format(bPP, ',.3f'))
+
+            if DIRECTORY_MODE:
+                filename = dir_str + "/" + directory_name + "Epoch" + str(epoch) + ".png"
+            if not DIRECTORY_MODE:
+                filename = dir_str + "/" + input_files[0] + "Epoch" + str(epoch) + ".png"
+
             plt.savefig(filename)
-            plt.close(fig1)  
+            plt.close(fig1)
+
+
+        del ims
+        torch.cuda.empty_cache()
 
         # fig2 loss graph
         fig2, ax2 = plt.subplots()
