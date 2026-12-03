@@ -99,16 +99,15 @@ def marginal_entropy(x):
     return -1 * sum(t)
 
 def joint_entropy(x,y):
-    bins = np.zeros(256)
-    np.add.at(bins, x, 1)
-    np.add.at(bins, y, 1)
+    bins = np.zeros((256, 256))
+    np.add.at(bins, (x.ravel(), y.ravel()), 1)
 
-    bins = bins / (np.size(x)*2)
+    bins = bins / np.size(x)
     t = bins * np.log2(bins, out=np.zeros_like(bins, dtype=float), where=(bins > 0))
-    return -1 * sum(t)
+    return -1 * np.sum(t)
 
 OMEGA = 30              # applied to hidden sine activations
-VIDEO = False            # video input
+VIDEO = True            # video input
 FRAMES = 20             # frame cap on video input
 VOFFSET = 2             # offset from start of video in seconds
 SHUFFLE = False         # shuffles images
@@ -207,6 +206,7 @@ if SHUFFLE:
     seed = 537279
     random.Random(seed).shuffle(image_indices)
     random.Random(seed).shuffle(gt_list)
+    random.Random(seed).shuffle(gtint8_list)
     random.Random(seed).shuffle(gt_flattened_list)
 
 # mutual information between images
@@ -289,7 +289,7 @@ for epoch in range(1, max_epochs+1):
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 100) == 0):
+    if(np.mod(epoch, 1) == 0):
         model.eval()
 
         # save model
@@ -376,7 +376,7 @@ for epoch in range(1, max_epochs+1):
                 figures = figures + 1
 
             # generate figure
-            fig1, ax1 = plt.subplots(nrows=2 * figures, ncols=filespfigure, figsize=(10, 4 * figures))
+            fig1, ax1 = plt.subplots(nrows=2 * figures, ncols=filespfigure, figsize=(20, 8 * figures))
             for currfig in range(figures):
                 # plot
                 for i in range(filespfigure):
@@ -395,7 +395,7 @@ for epoch in range(1, max_epochs+1):
             plt.close(fig1)
 
 
-        del ims
+            del ims
         torch.cuda.empty_cache()
 
         # fig2 loss graph
