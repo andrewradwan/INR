@@ -117,8 +117,6 @@ MAXW = 300              # max width when resized
 
 # Ground truth tensor setup
 input_files = ["dog2.png", "dog5.png", "dog10.png"]
-# input_files = ["dog1.png", "dog2.png", "dog3.png", "dog4.png", "dog5.png", "dog6.png", "dog7.png", "dog8.png", "dog9.png", "dog10.png"]
-# input_files = ["dog4.png", "dog1.png", "dog7.png", "dog9.png", "dog8.png", "dog6.png", "dog2.png", "dog10.png", "dog5.png", "dog3.png"]
 video_file = "BigBuckBunny_320x180.mp4"
 directory_name = "multi_view_dinos"
 
@@ -164,8 +162,6 @@ if VIDEO:
     i = 0
     while vid.isOpened() and i < FRAMES:
         fps = vid.get(cv2.CAP_PROP_FPS)
-        # caputure non consecutive frames
-        # vid.set(cv2.CAP_PROP_POS_MSEC, 10000*i+1)# here
         ret, frame = vid.read()
         if not ret:
             break
@@ -289,7 +285,7 @@ for epoch in range(1, max_epochs+1):
     print("Epoch: ", epoch, " Loss: ", loss_array[-1])
 
     # Output
-    if(np.mod(epoch, 1) == 0):
+    if(np.mod(epoch, 100) == 0):
         model.eval()
 
         # save model
@@ -402,7 +398,13 @@ for epoch in range(1, max_epochs+1):
         fig2, ax2 = plt.subplots()
         ax2.plot(loss_array)
         ax2.set_yscale("log")
-        ax2.set_title("Loss of " + input_files[0]  + "\n Params: " + format(total_params, ","))
+        if VIDEO:
+            ax2.set_title("Loss of " + video_file + "\n Params: " + format(total_params, ","))
+        if not VIDEO:
+            if DIRECTORY_MODE:
+                ax2.set_title("Loss of " + directory_name + "\n Params: " + format(total_params, ","))
+            if not DIRECTORY_MODE:
+                ax2.set_title("Loss of " + input_files[0] + "\n Params: " + format(total_params, ","))
         ax2.set_xlabel("Epochs")
         ax2.set_ylabel("Loss")
         ax2.grid(True)
